@@ -22,7 +22,6 @@ scripts           local environment setup and the load test (pnpm loadtest)
 You need Node.js 22 or later, pnpm 10 and Docker (for the local Supabase stack).
 
 ```sh
-cd lectern
 pnpm install
 pnpm db:start                 # local Supabase stack, applies the migrations
 pnpm env:local                # writes apps/web/.env.local and apps/worker/.env

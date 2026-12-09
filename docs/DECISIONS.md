@@ -193,6 +193,12 @@ Known limits, accepted for now:
 - **The real phone test on mobile data** needs the deployed environment, so it has not been done.
 - **The worker's container image** cannot be built in the sandbox (its package mirrors are blocked). The CI job `worker-image` builds it and runs the 50 slide timing.
 
+## 2026-12-09: Repository move
+
+1. **The project now lives in its own repository, `ojasrj/lecturn`, at the repository root.** The owner granted access, so the `lectern/` directory was split out of the rowing repository with its commit history. The earlier entries that mention `lectern/` and the rowing branch describe where the work was done at the time.
+2. **CI workflow.** It is now `.github/workflows/ci.yml`, runs on every push to `main` and every pull request, and no longer needs a working directory or path filter.
+3. **Vercel root directory** is `apps/web`.
+
 ## Open questions for the owner (plan section 21)
 
 All six defaults were approved by the owner on 2026-12-08.

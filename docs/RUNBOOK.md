@@ -79,7 +79,7 @@ Nothing has been deployed yet: this section is the procedure, written from the c
 
 ### 2. Web app (Vercel)
 
-1. Import the repository. Set the root directory to `apps/web` (or `lectern/apps/web` while the project lives inside another repository). `apps/web/vercel.json` pins the region to London.
+1. Import the repository. Set the root directory to `apps/web`. `apps/web/vercel.json` pins the region to London.
 2. Set the environment variables from `apps/web/.env.example`: the two `NEXT_PUBLIC_SUPABASE_` values, `SUPABASE_SECRET_KEY`, `PARTICIPANT_TOKEN_SECRET` (`openssl rand -base64 48`) and `NEXT_PUBLIC_APP_URL` (the final address, which the QR codes use).
 3. Deploy. Then check: `/join` loads, sign in by magic link works, and a deck can be created.
 
