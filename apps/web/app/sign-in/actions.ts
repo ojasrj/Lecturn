@@ -24,7 +24,10 @@ export async function requestMagicLink(
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithOtp({
     email: parsed.data,
-    options: { shouldCreateUser: true, emailRedirectTo: `${serverEnv().NEXT_PUBLIC_APP_URL}/app` },
+    options: {
+      shouldCreateUser: true,
+      emailRedirectTo: `${serverEnv().NEXT_PUBLIC_APP_URL}/auth/callback`,
+    },
   });
 
   if (error) {

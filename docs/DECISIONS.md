@@ -199,6 +199,12 @@ Known limits, accepted for now:
 2. **CI workflow.** It is now `.github/workflows/ci.yml`, runs on every push to `main` and every pull request, and no longer needs a working directory or path filter.
 3. **Vercel root directory** is `apps/web`.
 
+## 2026-12-09: First deployment
+
+1. **Supabase project.** The owner had already created a project called "Lecturn" in `eu-west-1` (Ireland), not London. It was empty, so the migrations were applied to it as they are and recorded in `supabase_migrations.schema_migrations`. Ireland is inside the UK/EU requirement; moving to London would mean a new project.
+2. **Sign in email on the Free plan.** Supabase does not allow changes to email templates on the Free plan with its built-in email service, so `supabase/templates/magic_link.html` cannot be used there. The standard email sends the presenter through Supabase and back with a one-time code, so the app now has `/auth/callback`, which exchanges the code and always goes to `/app`. Two limits follow until a custom SMTP provider is set up: the link only works in the browser that asked for it, and an email scanner that opens the link uses it up. With custom SMTP, set the template and the `/auth/confirm` page (which waits for a button press) is used instead.
+3. **Built-in email limits.** The built-in service only delivers to members of the Supabase organisation and sends two emails an hour. A custom SMTP provider is needed before anyone else can sign in.
+
 ## Open questions for the owner (plan section 21)
 
 All six defaults were approved by the owner on 2026-12-08.
