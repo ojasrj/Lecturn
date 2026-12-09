@@ -194,6 +194,14 @@ export async function officeToPdf(
     );
   } catch (error) {
     if (error instanceof CommandError && error.timedOut) throw new UserError(MESSAGES.tooSlow);
+    // Some LibreOffice builds exit with an error when they cannot load the
+    // file, and say so. That is the file's fault, not ours.
+    if (
+      error instanceof CommandError &&
+      /source file could not be loaded/i.test(`${error.stderr}\n${error.stdout}`)
+    ) {
+      throw new UserError(MESSAGES.unreadable);
+    }
     // Failed to start, or crashed: our fault until shown otherwise.
     throw error;
   }

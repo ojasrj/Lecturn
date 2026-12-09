@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -295,5 +295,36 @@ describe("LibreOffice profile", () => {
     // It really was used as the profile: LibreOffice filled the rest of it in.
     expect((await readdir(officeProfileDir(workDir, "macro-check"))).length).toBeGreaterThan(0);
     expect(settings.length).toBeGreaterThan(600);
+  });
+
+  it("treats an exit with an error as the file's fault only when LibreOffice says it could not load it", async () => {
+    // Some LibreOffice builds exit with 1 for an unreadable file, others with 0.
+    // A stand-in for soffice makes both kinds of failure repeatable.
+    const workDir = await mkdtemp(join(tmpdir(), "convert-test-"));
+    dirs.push(workDir);
+    const binDir = join(workDir, "bin");
+    execFileSync("mkdir", ["-p", binDir]);
+    const fake = join(binDir, "soffice");
+    const inputPath = join(workDir, "original.pptx");
+    await copyFile(fixturePath("corrupt.pptx"), inputPath);
+    const originalPath = process.env.PATH;
+    process.env.PATH = `${binDir}:${originalPath}`;
+    try {
+      await writeFile(
+        fake,
+        '#!/bin/sh\necho "Error: source file could not be loaded" >&2\nexit 1\n',
+      );
+      await chmod(fake, 0o755);
+      const unreadable = await officeToPdf(inputPath, workDir, "exit-one").catch((e: unknown) => e);
+      expect(unreadable).toBeInstanceOf(UserError);
+      expect((unreadable as Error).message).toBe(MESSAGES.unreadable);
+
+      await writeFile(fake, '#!/bin/sh\necho "something else went wrong" >&2\nexit 1\n');
+      const crash = await officeToPdf(inputPath, workDir, "exit-crash").catch((e: unknown) => e);
+      expect(crash).toBeInstanceOf(Error);
+      expect(crash).not.toBeInstanceOf(UserError);
+    } finally {
+      process.env.PATH = originalPath;
+    }
   });
 });

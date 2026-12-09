@@ -5,6 +5,7 @@ export class CommandError extends Error {
     message: string,
     readonly timedOut: boolean,
     readonly stderr: string,
+    readonly stdout = "",
   ) {
     super(message);
     this.name = "CommandError";
@@ -65,7 +66,14 @@ export function run(command: string, args: string[], options: Options): Promise<
           new CommandError(`${command} timed out after ${options.timeoutMs} ms`, true, stderr),
         );
       } else if (code !== 0) {
-        reject(new CommandError(`${command} exited with code ${code}`, false, stderr));
+        reject(
+          new CommandError(
+            `${command} exited with code ${code}`,
+            false,
+            stderr,
+            Buffer.concat(out).toString("utf8"),
+          ),
+        );
       } else {
         resolve(Buffer.concat(out).toString("utf8"));
       }
