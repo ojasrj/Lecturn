@@ -8,16 +8,14 @@ import {
   IMAGE_UPLOAD_MIME_TYPES,
   insertAt,
   moveItem,
-  slideFileKind,
   validateItem,
   withDensePositions,
   type ItemIssue,
   type QuestionType,
 } from "@lectern/shared";
 import { PresentButton, PresentOptionsButton } from "@/components/decks/deck-actions";
-import { FLATTENED_NOTICE, slideFileProblem } from "@/lib/conversions/messages";
-import { MAX_ACTIVE_CONVERSIONS_PER_DECK, type ConversionJob } from "@/lib/conversions/types";
-import { uploadOriginal } from "@/lib/editor/upload-original";
+import { slideFileProblem } from "@/lib/conversions/messages";
+import { PdfReadError, openPdf, type PdfPages } from "@/lib/editor/render-pdf";
 import { ItemPreview } from "@/components/items/item-preview";
 import { Input } from "@/components/ui/input";
 import type { EditorDeck, EditorItem } from "@/lib/decks/types";
@@ -29,8 +27,6 @@ import { PropertiesPanel, type ItemPatch } from "./properties-panel";
 const AUTOSAVE_DELAY_MS = 600;
 const TITLE_KEY = "deck-title";
 
-const POLL_CONVERSION_MS = 2000;
-const FLATTENED_SEEN_KEY = "lectern.flattened-notice-seen";
 const IMAGE_NAME = /\.(png|jpe?g|webp)$/i;
 
 const isImage = (file: File) =>
@@ -53,33 +49,12 @@ const blankEntry = (id: string, pending: string, conversion = false): StripEntry
   thumb_url: null,
 });
 
-const conversionLabel = (job: Pick<ConversionJob, "status" | "original_name">) =>
-  `${job.status === "queued" ? "Waiting to convert" : "Converting"} ${job.original_name ?? "slides"}`;
+type Props = { deck: EditorDeck; initialItems: EditorItem[] };
 
-const jobEntryId = (jobId: string) => `pending-job-${jobId}`;
-
-// Files still converting when the page loads get their placeholders back.
-function withJobPlaceholders(items: EditorItem[], jobs: ConversionJob[]): StripEntry[] {
-  let entries: StripEntry[] = items;
-  // Later jobs first, so that earlier ones end up in front at the same position.
-  for (const job of [...jobs].reverse()) {
-    const at = Math.min(job.insert_at_position ?? items.length, items.length);
-    const index = entries.findIndex((entry) => !entry.pending && entry.position >= at);
-    entries = insertAt(
-      entries,
-      index === -1 ? entries.length : index,
-      blankEntry(jobEntryId(job.id), conversionLabel(job), true),
-    );
-  }
-  return entries;
-}
-
-type Props = { deck: EditorDeck; initialItems: EditorItem[]; initialJobs?: ConversionJob[] };
-
-export function DeckEditor({ deck, initialItems, initialJobs = [] }: Props) {
+export function DeckEditor({ deck, initialItems }: Props) {
   // The list lives in a ref as well as in state, so that queued operations
   // always read the latest order rather than a stale render.
-  const [initialEntries] = useState(() => withJobPlaceholders(initialItems, initialJobs));
+  const [initialEntries] = useState<StripEntry[]>(initialItems);
   const entriesRef = useRef<StripEntry[]>(initialEntries);
   const [entries, setEntries] = useState<StripEntry[]>(initialEntries);
   const apply = useCallback((update: (current: StripEntry[]) => StripEntry[]) => {
@@ -95,7 +70,6 @@ export function DeckEditor({ deck, initialItems, initialJobs = [] }: Props) {
   // Keys with unsaved edits or a save in flight: item ids, the title, "structure".
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [problem, setProblem] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   // Last version of each item the server confirmed. Used to roll back.
   const saved = useRef(new Map(initialItems.map((item) => [item.id, item])));
@@ -338,11 +312,10 @@ export function DeckEditor({ deck, initialItems, initialJobs = [] }: Props) {
     }
   };
 
-  // ---- Slide files (PDF, PowerPoint, OpenDocument) converted by the worker ----
-  // The file goes straight to storage, the server queues a job, and a
-  // placeholder sits in the strip until the job is done (section 12.4).
-
-  const polls = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // ---- PDFs, drawn page by page in the browser ----
+  // Each page becomes an image sent through the same route as a direct image
+  // upload, so the server checks and re-encodes it. A placeholder for the
+  // whole file sits below the pages added so far until the last one lands.
 
   const relabel = useCallback(
     (entryId: string, pending: string) =>
@@ -359,58 +332,19 @@ export function DeckEditor({ deck, initialItems, initialJobs = [] }: Props) {
     [apply],
   );
 
-  const watchJob = useCallback(
-    (entryId: string, jobId: string, name: string) => {
-      const check = async () => {
-        polls.current.delete(entryId);
+  // Runs a task after the structural changes already queued, and hands its
+  // error back to the caller instead of reporting it.
+  const queued = (task: () => Promise<void>) =>
+    new Promise<void>((resolve, reject) =>
+      enqueue(async () => {
         try {
-          const { job } = await api<{ job: ConversionJob }>(`/api/conversions/${jobId}`);
-          if (job.status === "done") {
-            dropEntry(entryId);
-            // Through the queue, so it lands after any change still in flight.
-            enqueue(resync, "Could not load the new slides.");
-            return;
-          }
-          if (job.status === "failed") {
-            dropEntry(entryId);
-            setProblem(`${name}: ${job.error ?? "This file could not be converted."}`);
-            return;
-          }
-          relabel(entryId, conversionLabel(job));
+          await task();
+          resolve();
         } catch (error) {
-          if (error instanceof ApiError && (error.status === 404 || error.status === 401)) {
-            dropEntry(entryId);
-            report(error, "Could not check the conversion.");
-            return;
-          }
-          // A dropped connection: keep asking.
+          reject(error);
         }
-        polls.current.set(
-          entryId,
-          setTimeout(() => void check(), POLL_CONVERSION_MS),
-        );
-      };
-      polls.current.set(
-        entryId,
-        setTimeout(() => void check(), POLL_CONVERSION_MS),
-      );
-    },
-    [dropEntry, enqueue, relabel, report, resync],
-  );
-
-  // Pick up the files that were already converting when the page loaded.
-  useEffect(() => {
-    const timersNow = polls.current;
-    for (const job of initialJobs) {
-      watchJob(jobEntryId(job.id), job.id, job.original_name ?? "slides");
-    }
-    return () => {
-      for (const timer of timersNow.values()) clearTimeout(timer);
-      timersNow.clear();
-    };
-    // Once, for the jobs the server sent with the page.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+      }, "Could not add the page."),
+    );
 
   const convertFile = (position: number, file: File) => {
     const refused = slideFileProblem(file.name, file.size);
@@ -418,63 +352,63 @@ export function DeckEditor({ deck, initialItems, initialJobs = [] }: Props) {
       setProblem(`${file.name}: ${refused.message}`);
       return;
     }
-    const active = entriesRef.current.filter((entry) => entry.conversion).length;
-    if (active >= MAX_ACTIVE_CONVERSIONS_PER_DECK) {
-      setProblem(
-        `${file.name}: wait for the files that are converting to finish, then upload the next one.`,
-      );
-      return;
-    }
-
-    // Said once, at upload time (build plan section 12.5).
-    if (slideFileKind(file.name) !== "pdf") {
-      try {
-        if (!window.localStorage.getItem(FLATTENED_SEEN_KEY)) {
-          setNotice(FLATTENED_NOTICE);
-          window.localStorage.setItem(FLATTENED_SEEN_KEY, "1");
-        }
-      } catch {
-        // Storage is blocked: say it anyway.
-        setNotice(FLATTENED_NOTICE);
-      }
-    }
 
     const entryId = `pending-${crypto.randomUUID()}`;
     const busyKey = `upload-${entryId}`;
     apply((current) =>
-      insertAt(current, position, blankEntry(entryId, `Uploading ${file.name}`, true)),
+      insertAt(current, position, blankEntry(entryId, `Reading ${file.name}`, true)),
     );
-    // Leaving the page now would lose the upload.
+    // Leaving the page now would stop the conversion part way.
     markBusy(busyKey, true);
 
     void (async () => {
+      let pdf: PdfPages | null = null;
+      let added = 0;
       try {
-        const upload = await api<{ path: string; signed_url: string }>(
-          `/api/decks/${deck.id}/uploads`,
-          json("POST", { filename: file.name, size_bytes: file.size }),
-        );
-        await uploadOriginal(upload.signed_url, file, (fraction) =>
-          relabel(entryId, `Uploading ${file.name} ${Math.round(fraction * 100)}%`),
-        );
-        // Let adds and moves in flight settle, so the position is the real one.
-        await queue.current;
-        const { job } = await api<{ job: ConversionJob }>(
-          `/api/decks/${deck.id}/conversions`,
-          json("POST", {
-            path: upload.path,
-            original_name: file.name,
-            insert_at_position: serverPosition(entryId),
-          }),
-        );
-        relabel(entryId, conversionLabel({ ...job, original_name: file.name }));
-        watchJob(entryId, job.id, file.name);
+        pdf = await openPdf(file);
+        for (let pageNumber = 1; pageNumber <= pdf.count; pageNumber++) {
+          relabel(entryId, `Converting ${file.name}, page ${pageNumber} of ${pdf.count}`);
+          const { image, text } = await pdf.page(pageNumber);
+          const tempId = `pending-${crypto.randomUUID()}`;
+          apply((current) => {
+            const index = current.findIndex((entry) => entry.id === entryId);
+            return insertAt(
+              current,
+              index === -1 ? current.length : index,
+              placeholder(tempId, `Uploading page ${pageNumber}`),
+            );
+          });
+          await queued(async () => {
+            try {
+              const form = new FormData();
+              const extension = image.type === "image/jpeg" ? "jpg" : "png";
+              form.set("file", image, `page-${pageNumber}.${extension}`);
+              form.set("position", String(serverPosition(tempId)));
+              if (text) form.set("text", text);
+              const { item } = await api<{ item: EditorItem }>(`/api/decks/${deck.id}/slides`, {
+                method: "POST",
+                body: form,
+              });
+              settle(tempId, item);
+              setSelectedId((current) => current ?? item.id);
+            } catch (error) {
+              settle(tempId, null);
+              throw error;
+            }
+          });
+          added++;
+        }
       } catch (error) {
-        dropEntry(entryId);
-        setProblem(
-          `${file.name}: ${error instanceof ApiError ? error.message : "Could not upload this file."}`,
-        );
+        const reason =
+          error instanceof ApiError || error instanceof PdfReadError
+            ? error.message
+            : "This file could not be converted.";
+        const kept = added > 0 ? ` The first ${added} pages were added.` : "";
+        setProblem(`${file.name}: ${reason}${kept}`);
       } finally {
+        dropEntry(entryId);
         markBusy(busyKey, false);
+        await pdf?.close().catch(() => undefined);
       }
     })();
   };
@@ -602,21 +536,6 @@ export function DeckEditor({ deck, initialItems, initialJobs = [] }: Props) {
           Changes are saved as you type and apply to future sessions only. Sessions you have already
           started keep the deck as it was.
         </p>
-        {notice ? (
-          <div
-            data-testid="upload-notice"
-            className="mt-2 flex items-start justify-between gap-4 rounded-md border border-border bg-muted p-3 text-sm"
-          >
-            <span>{notice}</span>
-            <button
-              type="button"
-              className="shrink-0 font-medium underline underline-offset-4"
-              onClick={() => setNotice(null)}
-            >
-              Got it
-            </button>
-          </div>
-        ) : null}
         {problem ? (
           <div
             role="alert"
