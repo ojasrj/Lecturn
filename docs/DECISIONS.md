@@ -205,6 +205,8 @@ Known limits, accepted for now:
 2. **Sign in email on the Free plan.** Supabase does not allow changes to email templates on the Free plan with its built-in email service, so `supabase/templates/magic_link.html` cannot be used there. The standard email sends the presenter through Supabase and back with a one-time code, so the app now has `/auth/callback`, which exchanges the code and always goes to `/app`. Two limits follow until a custom SMTP provider is set up: the link only works in the browser that asked for it, and an email scanner that opens the link uses it up. With custom SMTP, set the template and the `/auth/confirm` page (which waits for a button press) is used instead.
 3. **Built-in email limits.** The built-in service only delivers to members of the Supabase organisation and sends two emails an hour. A custom SMTP provider is needed before anyone else can sign in.
 
+4. **Worker deploys from GitHub Actions.** The build session cannot reach Fly.io, so `.github/workflows/deploy-worker.yml` deploys the worker with Fly's remote builder whenever its code changes on `main`. It needs the repository secrets `FLY_API_TOKEN` and `SUPABASE_SECRET_KEY`, and skips with a warning until both are set. The Fly app is `lecturn-slide-worker`, because Fly app names are global and `lectern-worker` may be taken.
+
 ## Open questions for the owner (plan section 21)
 
 All six defaults were approved by the owner on 2026-12-08.

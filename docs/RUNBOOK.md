@@ -85,10 +85,15 @@ Nothing has been deployed yet: this section is the procedure, written from the c
 
 ### 3. Conversion worker (Fly.io, London)
 
-1. `fly apps create lectern-worker` (or another name, changed in `apps/worker/fly.toml`).
-2. `fly secrets set SUPABASE_URL=... SUPABASE_SECRET_KEY=... --app lectern-worker`
-3. From the repository root: `fly deploy . --config apps/worker/fly.toml --dockerfile apps/worker/Dockerfile`
-4. Check `fly checks list --app lectern-worker` shows the health check passing, then upload a small PDF in the editor and watch it convert.
+The workflow `.github/workflows/deploy-worker.yml` deploys it whenever its code changes on `main`, and can be run by hand from the Actions tab ("Deploy conversion worker", Run workflow).
+
+1. Create a Fly.io account and add a payment method (Fly asks for one before it runs anything).
+2. Create a token: Fly dashboard, Tokens, create an org token for the personal organisation (or `fly tokens create org personal`).
+3. In GitHub, Settings, Secrets and variables, Actions, add the repository secrets `FLY_API_TOKEN` (that token) and `SUPABASE_SECRET_KEY` (Supabase dashboard, Project Settings, API Keys, a secret key; create one called `worker` so it can be rotated on its own).
+4. Run the workflow. On its first run it creates the app `lecturn-slide-worker` (set the repository variable `FLY_APP` to use another name), sets the secrets and deploys.
+5. Check `fly checks list --app lecturn-slide-worker` shows the health check passing, then upload a small PDF in the editor and watch it convert. Uploads that were waiting are picked up straight away.
+
+To deploy by hand instead: `fly apps create lecturn-slide-worker`, `fly secrets set SUPABASE_URL=... SUPABASE_SECRET_KEY=... --app lecturn-slide-worker`, then from the repository root `fly deploy . --config apps/worker/fly.toml --dockerfile apps/worker/Dockerfile`.
 
 ### After the first deploy
 
@@ -98,13 +103,13 @@ Nothing has been deployed yet: this section is the procedure, written from the c
 ## Roll back
 
 - **Web app:** in Vercel, promote the previous deployment ("Instant Rollback"). Sessions in progress carry on: all state is in the database.
-- **Worker:** `fly releases --app lectern-worker`, then `fly deploy --image <the previous image>`. A job cut short is claimed again after ten minutes.
+- **Worker:** `fly releases --app lecturn-slide-worker`, then `fly deploy --image <the previous image>`. A job cut short is claimed again after ten minutes.
 - **Database:** migrations only add. If a release that needed a new migration is rolled back, the older code still runs against the newer schema, so leave the schema in place. To undo a migration, write a new one that reverses it. Never edit or delete a migration that has been applied.
 
 ## Rotate secrets
 
 - **`PARTICIPANT_TOKEN_SECRET`:** set a new value in Vercel and redeploy. Every participant cookie stops working, so do it between sessions. Anyone in a running session is asked to join again, and gets a new identity. Review pack links still work, because they do not use this secret. The scrambled network addresses used for rate limiting also change, which only resets those counters.
-- **`SUPABASE_SECRET_KEY`:** create a new secret key in the Supabase dashboard, set it in Vercel and in Fly (`fly secrets set`), redeploy both, check that a conversion and a join both work, then delete the old key.
+- **`SUPABASE_SECRET_KEY`:** create a new secret key in the Supabase dashboard, set it in Vercel and in the GitHub secret `SUPABASE_SECRET_KEY`, then run the worker workflow, redeploy both, check that a conversion and a join both work, then delete the old key.
 - **Publishable key:** the same steps, for `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in Vercel. Open pages keep working on polling until they reload.
 - **If the secret key has leaked,** rotate it at once, then review recent rows in `usage_events` and the storage buckets, because that key bypasses row level security.
 

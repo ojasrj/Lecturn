@@ -1,0 +1,67 @@
+name: Deploy conversion worker
+
+# Deploys the slide conversion worker to Fly.io, London, whenever its code
+# changes on main, or by hand from the Actions tab.
+#
+# Needs two repository secrets (Settings, Secrets and variables, Actions):
+#   FLY_API_TOKEN        a Fly.io deploy or org token
+#   SUPABASE_SECRET_KEY  a Supabase secret key (sb_secret_...)
+# Optional repository variables: FLY_APP (default lecturn-slide-worker) and
+# SUPABASE_URL (default the Lecturn project).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/worker/**"
+      - "packages/shared/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/deploy-worker.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://pepwvpjjqqorkknicabk.supabase.co' }}
+      APP: ${{ vars.FLY_APP || 'lecturn-slide-worker' }}
+    steps:
+      - name: Check the secrets are set
+        id: ready
+        run: |
+          if [ -z "$FLY_API_TOKEN" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
+            echo "::warning::FLY_API_TOKEN or SUPABASE_SECRET_KEY is not set, so the worker was not deployed."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.ready.outputs.go == 'true'
+        uses: actions/checkout@v4
+
+      - if: steps.ready.outputs.go == 'true'
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Create the app on the first run
+        if: steps.ready.outputs.go == 'true'
+        run: flyctl status --app "$APP" > /dev/null 2>&1 || flyctl apps create "$APP" --org personal
+
+      - name: Set the worker's secrets
+        if: steps.ready.outputs.go == 'true'
+        # Read from standard input so the values never appear on a command line.
+        run: |
+          printf 'SUPABASE_URL=%s\nSUPABASE_SECRET_KEY=%s\n' "$SUPABASE_URL" "$SUPABASE_SECRET_KEY" \
+            | flyctl secrets import --stage --app "$APP"
+
+      - name: Deploy
+        if: steps.ready.outputs.go == 'true'
+        run: >
+          flyctl deploy . --app "$APP"
+          --config apps/worker/fly.toml --dockerfile apps/worker/Dockerfile
+          --remote-only --ha=false

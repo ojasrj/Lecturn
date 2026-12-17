@@ -4,8 +4,9 @@
 #
 #   fly deploy . --config apps/worker/fly.toml --dockerfile apps/worker/Dockerfile
 #
-# Set the secrets first (docs/RUNBOOK.md): SUPABASE_URL and SUPABASE_SECRET_KEY.
-app = "lectern-worker"
+# Normally deployed by .github/workflows/deploy-worker.yml, which also sets the
+# secrets SUPABASE_URL and SUPABASE_SECRET_KEY (docs/RUNBOOK.md).
+app = "lecturn-slide-worker"
 primary_region = "lhr"
 
 [env]
