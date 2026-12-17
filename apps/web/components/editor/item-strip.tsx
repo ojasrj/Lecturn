@@ -15,11 +15,12 @@ import { cn } from "@/lib/utils";
 
 // An entry in the strip: a saved item, or a placeholder for one that is still
 // being created or uploaded. A `conversion` placeholder stands for a whole
-// file the worker is turning into slides.
+// PDF the browser is turning into slides.
 export type StripEntry = EditorItem & { pending?: string; conversion?: boolean };
 
-// Images are processed at once. The other kinds go to the conversion worker.
-// Keynote is listed only so that choosing one gets a helpful message.
+// Images are uploaded as they are, and PDFs are drawn page by page in the
+// browser. PowerPoint, OpenDocument and Keynote are listed only so that
+// choosing one gets a message saying to save it as a PDF first.
 const UPLOAD_ACCEPT = [...IMAGE_UPLOAD_MIME_TYPES, ".pdf", ".pptx", ".ppt", ".odp", ".key"].join(
   ",",
 );
@@ -248,8 +249,8 @@ function AddSlot({
             />
           </label>
           <p className="px-3 pb-2 text-xs text-muted-foreground">
-            PDF, PowerPoint or OpenDocument files up to {MAX_SLIDE_FILE_MB} MB, or PNG, JPEG or WebP
-            images up to {MAX_IMAGE_UPLOAD_MB} MB each.
+            PDF files up to {MAX_SLIDE_FILE_MB} MB, or PNG, JPEG or WebP images up to{" "}
+            {MAX_IMAGE_UPLOAD_MB} MB each. For PowerPoint, save as PDF first.
           </p>
         </div>
       ) : null}

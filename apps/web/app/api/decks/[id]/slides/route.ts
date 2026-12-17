@@ -5,10 +5,13 @@ import { presenter } from "@/lib/api/presenter";
 import { toEditorItems } from "@/lib/decks/load";
 import { detectImageType } from "@/lib/slides/image-type";
 import { processSlideImage } from "@/lib/slides/process-image";
+import { slideText } from "@/lib/slides/text";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 // Upload one image (PNG, JPEG or WebP) as a slide item at a position
-// (build plan section 12.4). Multipart form fields: `file`, `position`.
+// (build plan section 12.4). Multipart form fields: `file`, `position`, and
+// optionally `text`, the page's text when the image is a page of a PDF the
+// browser rendered. It becomes the slide's alt text.
 export async function POST(
   request: Request,
   ctx: RouteContext<"/api/decks/[id]/slides">,
@@ -40,6 +43,8 @@ export async function POST(
   }
   const file = form.get("file");
   const position = Number(form.get("position"));
+  const rawText = form.get("text");
+  const text = typeof rawText === "string" ? slideText(rawText) : "";
   if (!(file instanceof File) || !Number.isInteger(position) || position < 0) {
     return errors.invalidBody("Send an image file and a position.");
   }
@@ -98,6 +103,7 @@ export async function POST(
     p_thumb_path: thumbPath,
     p_width: processed.width,
     p_height: processed.height,
+    ...(text ? { p_extracted_text: text } : {}),
   });
   if (error) {
     await bucket.remove([imagePath, thumbPath]);
